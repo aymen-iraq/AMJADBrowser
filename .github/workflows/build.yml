@@ -1,0 +1,84 @@
+
+name: AMJAD Browser Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Extract project ZIP
+        run: |
+          mkdir source
+          unzip -o AMJADBrowser-Repair-6.zip -d source
+
+      - name: Install Android packages
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Prepare Gradle Wrapper
+        working-directory: source
+        run: |
+          gradle wrapper --gradle-version 8.9
+          chmod +x gradlew
+          ./gradlew --version
+
+      - name: Build APK
+        working-directory: source
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Run Tests
+        working-directory: source
+        run: |
+          ./gradlew --no-daemon \
+            :core:browser:testDebugUnitTest \
+            :core:downloads:testDebugUnitTest \
+            :core:security:testDebugUnitTest \
+            :core:storage:testDebugUnitTest \
+            :feature:extensions:testDebugUnitTest
+
+      - name: Run Lint
+        working-directory: source
+        run: ./gradlew --no-daemon :app:lintDebug
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMJADBrowser-debug-apk
+          path: source/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Error Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMJADBrowser-reports
+          path: source/**/build/reports/**
+          if-no-files-found: ignore
