@@ -42,7 +42,7 @@ jobs:
       - name: Extract AMJAD Browser Project
         shell: bash
         run: |
-          ZIP_FILE="AMJADBrowser-Enhanced.zip"
+          ZIP_FILE="AMJADBrowser-Enhanced-Fixed.zip"
 
           if [ ! -f "$ZIP_FILE" ]; then
             echo "ERROR: Project ZIP not found: $ZIP_FILE"
