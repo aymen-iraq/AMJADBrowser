@@ -13,48 +13,86 @@ permissions:
 
 jobs:
   build:
+    name: Build and Test AMJAD Browser
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
-      - name: Download repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
-      - name: Extract project ZIP
+      - name: Extract Project ZIP
+        shell: bash
         run: |
-          mkdir source
-          unzip -o AMJADBrowser-Repair-6.zip -d source
+          set -e
+          mkdir -p source
+          ZIP_FILE="AMJADBrowser-Repair-6.zip"
 
-      - name: Install Android packages
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found: $ZIP_FILE"
+            ls -la
+            exit 1
+          fi
 
-      - name: Prepare Gradle Wrapper
-        working-directory: source
+          unzip -o "$ZIP_FILE" -d source
+
+      - name: Locate Android Project
+        shell: bash
+        run: |
+          set -e
+
+          SETTINGS_FILE=$(find "$GITHUB_WORKSPACE/source" \
+            -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit)
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Gradle settings file not found."
+            find source -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Generate Gradle Wrapper
         run: |
           gradle wrapper --gradle-version 8.9
           chmod +x gradlew
-          ./gradlew --version
+        working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Build APK
-        working-directory: source
-        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+      - name: Build Debug APK
+        run: |
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+        working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Run Tests
-        working-directory: source
+      - name: Upload Debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMJADBrowser-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Run Unit Tests
+        if: success()
         run: |
           ./gradlew --no-daemon \
             :core:browser:testDebugUnitTest \
@@ -62,23 +100,21 @@ jobs:
             :core:security:testDebugUnitTest \
             :core:storage:testDebugUnitTest \
             :feature:extensions:testDebugUnitTest
+        working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Run Lint
-        working-directory: source
-        run: ./gradlew --no-daemon :app:lintDebug
-
-      - name: Upload APK
+      - name: Run Android Lint
         if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: AMJADBrowser-debug-apk
-          path: source/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+        run: |
+          ./gradlew --no-daemon :app:lintDebug
+        working-directory: ${{ env.PROJECT_DIR }}
 
-      - name: Upload Error Reports
+      - name: Upload Build Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AMJADBrowser-reports
-          path: source/**/build/reports/**
+          name: AMJADBrowser-build-reports
+          path: |
+            source/**/build/reports/**
+            source/**/build/test-results/**
           if-no-files-found: ignore
+          retention-days: 14
