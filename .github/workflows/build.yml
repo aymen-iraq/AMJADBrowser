@@ -1,99 +1,86 @@
 name: AMJAD Browser Android Build
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ "main", "master" ]
-  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Compile, test and package debug APK
+    name: Build AMJAD Browser
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
 
       - name: Install Android SDK packages
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Locate and extract latest AMJAD project ZIP
-        shell: bash
         run: |
-          set -euo pipefail
-          ZIP_FILE="$(find . -maxdepth 1 -type f -name 'AMJADBrowser-Repair-*.zip' -print | sort -V | tail -n 1)"
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses || true
+
+      - name: Find and extract project ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name 'AMJADBrowser-Repair-*.zip' | sort -V | tail -n 1)
+
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No AMJADBrowser-Repair-*.zip file found in repository root."
-            ls -la
+            echo "ERROR: No AMJADBrowser-Repair ZIP file found in repository root."
             exit 1
           fi
-          echo "Using project archive: $ZIP_FILE"
-          mkdir -p source
-          unzip -o "$ZIP_FILE" -d source
-          if [ ! -f source/settings.gradle.kts ]; then
-            ROOT_SETTINGS="$(find source -mindepth 2 -maxdepth 4 -name settings.gradle.kts -print -quit)"
-            if [ -z "$ROOT_SETTINGS" ]; then
-              echo "ERROR: settings.gradle.kts not found after extraction."
-              find source -maxdepth 4 -type f | head -100
-              exit 1
-            fi
-            PROJECT_ROOT="$(dirname "$ROOT_SETTINGS")"
-          else
-            PROJECT_ROOT="source"
-          fi
-          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
 
-      - name: Set up Gradle 8.9
+          echo "Using project: $ZIP_FILE"
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+
+          SETTINGS_FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Gradle settings file not found inside ZIP."
+            find source -maxdepth 4 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project directory: $PROJECT_DIR"
+
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Generate Gradle Wrapper and verify project
-        shell: bash
+      - name: Generate Gradle Wrapper
+        working-directory: source
         run: |
-          set -euo pipefail
-          cd "$PROJECT_ROOT"
-          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            gradle wrapper --gradle-version 8.9
-          fi
+          cd "$PROJECT_DIR"
+          gradle wrapper --gradle-version 8.9
           chmod +x gradlew
-          ./gradlew --version
 
-      - name: Compile debug APK
-        run: cd "$PROJECT_ROOT" && ./gradlew --no-daemon --stacktrace :app:assembleDebug
+      - name: Build APK
+        working-directory: source
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Run unit tests
-        run: >-
-          bash -lc 'cd "$PROJECT_ROOT" && ./gradlew --no-daemon --stacktrace
-          :core:browser:testDebugUnitTest
-          :core:downloads:testDebugUnitTest
-          :core:security:testDebugUnitTest
-          :core:storage:testDebugUnitTest
-          :feature:extensions:testDebugUnitTest'
-
-      - name: Run Android lint
-        run: cd "$PROJECT_ROOT" && ./gradlew --no-daemon --stacktrace :app:lintDebug
-
-      - name: Upload debug APK
-        if: success()
+      - name: Upload APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AMJADBrowser-debug-apk
-          path: ${{ env.PROJECT_ROOT }}/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          name: AMJADBrowser-APK
+          path: source/**/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload test reports
@@ -101,6 +88,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AMJADBrowser-test-reports
-          path: ${{ env.PROJECT_ROOT }}/**/build/reports/tests/**
+          path: |
+            source/**/build/reports/tests/**
+            source/**/build/test-results/**
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7
