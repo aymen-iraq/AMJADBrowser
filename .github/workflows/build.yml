@@ -2,20 +2,21 @@
 name: AMJAD Browser Android Build
 
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
-    name: Build AMJAD Browser
+    name: Build AMJAD Browser APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -24,125 +25,101 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          yes | sdkmanager --licenses || true
-
-      - name: Extract project ZIP
-        run: |
-          ZIP_FILE=$(find . -maxdepth 1 -type f -name 'AMJADBrowser-Repair-*.zip' | sort -V | tail -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found"
-            exit 1
-          fi
-
-          echo "Using project: $ZIP_FILE"
-          mkdir -p source
-          unzip -q "$ZIP_FILE" -d source
-
-      - name: Locate Gradle project
-        run: |
-          SETTINGS=$(find "$GITHUB_WORKSPACE/source" -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: settings.gradle not found"
-            exit 1
-          fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Found project at: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
-
-      - name: Fix Room dependency visibility
-        run: |
-          FILE="$PROJECT_DIR/core/storage/build.gradle.kts"
-
-          if [ ! -f "$FILE" ]; then
-            echo "ERROR: Storage Gradle file not found: $FILE"
-            exit 1
-          fi
-
-          python3 - "$FILE" <<'PY'
-          import sys
-          from pathlib import Path
-
-          path = Path(sys.argv[1])
-          content = path.read_text()
-
-          old = "implementation(libs.androidx.room.runtime)"
-          new = "api(libs.androidx.room.runtime)"
-
-          if old in content:
-              content = content.replace(old, new, 1)
-              path.write_text(content)
-              print("Room runtime changed to api.")
-          elif new in content:
-              print("Room runtime is already exposed with api.")
-          else:
-              print("ERROR: Room runtime dependency declaration not found.")
-              sys.exit(1)
-          PY
-
-          grep -n "room.runtime" "$FILE"
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Generate Gradle Wrapper
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK Packages
         run: |
-          cd "$PROJECT_DIR"
-          gradle wrapper --gradle-version 8.9
-          chmod +x gradlew
+          sdkmanager "platform-tools"
+          sdkmanager "platforms;android-35"
+          sdkmanager "build-tools;35.0.0"
 
-      - name: Build APK and show errors
+      - name: Extract AMJAD Browser Project
+        shell: bash
         run: |
-          cd "$PROJECT_DIR"
+          ZIP_FILE="AMJADBrowser-Enhanced.zip"
 
-          set +e
-          ./gradlew --no-daemon :app:assembleDebug --console=plain 2>&1 | tee build-log.txt
-          RESULT=${PIPESTATUS[0]}
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found: $ZIP_FILE"
+            echo "Repository files:"
+            ls -lah
+            exit 1
+          fi
 
-          echo ""
-          echo "========== BUILD ERROR DETAILS =========="
-          grep -n -E '(^e: | error: |What went wrong:|Compilation error|FAILURE:)' build-log.txt | head -n 100 || true
-          echo "========== END ERROR DETAILS =========="
+          echo "Extracting: $ZIP_FILE"
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
 
-          exit "$RESULT"
+          SETTINGS_FILE=$(find source -type f \
+            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            -print -quit)
 
-      - name: Upload APK
-        if: always()
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle or settings.gradle.kts not found"
+            find source -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project root: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon --stacktrace :app:assembleDebug
+          else
+            echo "Gradle wrapper not found. Using installed Gradle."
+            gradle --no-daemon --stacktrace :app:assembleDebug
+          fi
+
+      - name: Run Unit Tests
+        working-directory: ${{ env.PROJECT_DIR }}
+        continue-on-error: true
+        run: |
+          if [ -f "./gradlew" ]; then
+            ./gradlew --no-daemon :app:testDebugUnitTest
+          else
+            gradle --no-daemon :app:testDebugUnitTest
+          fi
+
+      - name: Run Android Lint
+        working-directory: ${{ env.PROJECT_DIR }}
+        continue-on-error: true
+        run: |
+          if [ -f "./gradlew" ]; then
+            ./gradlew --no-daemon :app:lintDebug
+          else
+            gradle --no-daemon :app:lintDebug
+          fi
+
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: AMJADBrowser-APK
-          path: source/**/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: ignore
+          name: AMJADBrowser-Debug-APK
+          path: source/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload build log
-        if: always()
+      - name: Upload Test Reports
         uses: actions/upload-artifact@v4
-        with:
-          name: AMJADBrowser-build-log
-          path: source/**/build-log.txt
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: AMJADBrowser-test-reports
+          name: AMJADBrowser-Test-Reports
           path: |
             source/**/build/reports/tests/**
             source/**/build/test-results/**
+            source/**/build/reports/lint-results-debug.*
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
