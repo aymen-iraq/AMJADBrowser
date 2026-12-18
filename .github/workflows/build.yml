@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -41,7 +41,7 @@ jobs:
             exit 1
           fi
 
-          echo "Using $ZIP_FILE"
+          echo "Using project: $ZIP_FILE"
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
@@ -72,10 +72,23 @@ jobs:
           gradle wrapper --gradle-version 8.9
           chmod +x gradlew
 
-      - name: Build APK
+      - name: Build APK and show errors
         run: |
           cd "$PROJECT_DIR"
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+          set +e
+          ./gradlew --no-daemon :app:assembleDebug --console=plain 2>&1 | tee build-log.txt
+          RESULT=${PIPESTATUS[0]}
+
+          echo ""
+          echo "========== BUILD ERROR DETAILS =========="
+
+          grep -n -E '(^e: | error: |What went wrong:|Compilation error|FAILURE:)' build-log.txt | head -n 100 || true
+
+          echo ""
+          echo "========== END ERROR DETAILS =========="
+
+          exit "$RESULT"
 
       - name: Upload APK
         if: always()
@@ -83,6 +96,15 @@ jobs:
         with:
           name: AMJADBrowser-APK
           path: source/**/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMJADBrowser-build-log
+          path: source/**/build-log.txt
           if-no-files-found: ignore
           retention-days: 14
 
