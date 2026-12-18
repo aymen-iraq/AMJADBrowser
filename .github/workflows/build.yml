@@ -1,3 +1,4 @@
+
 name: AMJAD Browser Android Build
 
 on:
@@ -17,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -31,30 +32,34 @@ jobs:
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           yes | sdkmanager --licenses || true
 
-      - name: Find and extract project ZIP
+      - name: Extract project ZIP
         run: |
           ZIP_FILE=$(find . -maxdepth 1 -type f -name 'AMJADBrowser-Repair-*.zip' | sort -V | tail -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No AMJADBrowser-Repair ZIP file found in repository root."
+            echo "ERROR: Project ZIP not found"
             exit 1
           fi
 
-          echo "Using project: $ZIP_FILE"
+          echo "Using $ZIP_FILE"
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
-          SETTINGS_FILE=$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
+      - name: Locate Gradle project
+        run: |
+          SETTINGS=$(find "$GITHUB_WORKSPACE/source" -type f \( -name settings.gradle -o -name settings.gradle.kts \) | head -n 1)
 
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: Gradle settings file not found inside ZIP."
-            find source -maxdepth 4 -type f
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle not found"
+            find source -maxdepth 5 -type f
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          PROJECT_DIR=$(dirname "$SETTINGS")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project directory: $PROJECT_DIR"
+
+          echo "Found project at: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -62,14 +67,12 @@ jobs:
           gradle-version: '8.9'
 
       - name: Generate Gradle Wrapper
-        working-directory: source
         run: |
           cd "$PROJECT_DIR"
           gradle wrapper --gradle-version 8.9
           chmod +x gradlew
 
       - name: Build APK
-        working-directory: source
         run: |
           cd "$PROJECT_DIR"
           ./gradlew --no-daemon --stacktrace :app:assembleDebug
